@@ -1,0 +1,21 @@
+[lcd]
+# CoolerControl daemon address
+url = http://localhost:11987
+# Your picture (a solid-colour border is removed when knockout = yes)
+image = ~/kraken-lcd/background.png
+size = 640
+# Seconds between temperature checks
+interval = 3
+brightness = 80
+orientation = 0
+background = #000000
+knockout = yes
+label_color = #d32f2f
+text_color = #d32f2f
+warm_color = #d32f2f
+hot_color = #d32f2f
+warm_at = 70
+hot_at = 85
+device_match = kraken
+# Leave empty to auto-detect the LCD channel
+channel =

@@ -1,0 +1,11 @@
+[Unit]
+Description=Kraken LCD - image with CPU/GPU temps
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/kraken-lcd/venv/bin/python3 %h/kraken-lcd/kraken_lcd.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
