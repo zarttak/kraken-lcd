@@ -19,3 +19,9 @@ hot_at = 85
 device_match = kraken
 # Leave empty to auto-detect the LCD channel
 channel =
+# GPU: auto | amd | nvidia
+gpu_vendor = auto
+# AMD only: junction (hotspot) | edge | mem
+gpu_sensor = junction
+# AMD only: pin one card by PCI address (e.g. 0000:03:00.0); empty = any
+gpu_pci =

@@ -7,12 +7,21 @@ GPU temp below) and pushes it to the Kraken through CoolerControl's
 REST API. Nothing is layered onto the OS; it all lives in ~/kraken-lcd.
 
 Config:  ~/kraken-lcd/config.ini   Token: ~/.config/kraken-lcd/token
+
+GPU temp works with AMD and NVIDIA cards:
+  - AMD: read straight from the amdgpu driver (sysfs hwmon), no extra tools.
+  - NVIDIA: read with nvidia-smi (comes with the proprietary driver).
+Config options:
+  gpu_vendor = auto       (auto | amd | nvidia)
+  gpu_sensor = junction   (AMD only: junction | edge | mem)
+  gpu_pci    =            (AMD only, optional, e.g. 0000:03:00.0 to pin one GPU)
 """
 import configparser
 import glob
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -43,6 +52,9 @@ DEFAULTS = {
     "hot_at": "85",
     "device_match": "kraken",
     "channel": "",
+    "gpu_vendor": "auto",
+    "gpu_sensor": "junction",
+    "gpu_pci": "",
 }
 
 
@@ -84,7 +96,41 @@ def cpu_temp():
     return None
 
 
-def gpu_temp():
+def _amdgpu_sensors(pci=""):
+    """Yield {label: input_path} for each amdgpu hwmon (optionally one PCI device)."""
+    for d in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
+        try:
+            if open(os.path.join(d, "name")).read().strip() != "amdgpu":
+                continue
+            if pci and os.path.basename(os.path.realpath(os.path.join(d, "device"))) != pci:
+                continue
+        except OSError:
+            continue
+        labels = {}
+        for lf in glob.glob(os.path.join(d, "temp*_label")):
+            try:
+                labels[open(lf).read().strip()] = lf[: -len("_label")] + "_input"
+            except OSError:
+                pass
+        yield labels
+
+
+def _amd_temp(want, pci=""):
+    for labels in _amdgpu_sensors(pci):
+        path = labels.get(want)
+        if not path:
+            continue
+        try:
+            return int(open(path).read()) / 1000
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def _nvidia_temp():
+    """First NVIDIA GPU via nvidia-smi (needs the proprietary driver)."""
+    if not shutil.which("nvidia-smi"):
+        return None
     try:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=temperature.gpu",
@@ -94,6 +140,31 @@ def gpu_temp():
         return float(out[0]) if out else None
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+
+def gpu_temp(vendor="auto", sensor="junction", pci=""):
+    """GPU temperature for AMD or NVIDIA cards.
+
+    vendor = auto | amd | nvidia
+    auto order:
+      1. AMD discrete card (has the requested sensor, junction by default;
+         Ryzen iGPUs only have 'edge', so they are skipped here)
+      2. NVIDIA card via nvidia-smi
+      3. AMD 'edge' sensor (APU-only systems)
+    This way an NVIDIA card is still chosen on a Ryzen with an iGPU.
+    """
+    vendor = (vendor or "auto").lower()
+    if vendor in ("auto", "amd"):
+        t = _amd_temp(sensor, pci)
+        if t is not None:
+            return t
+    if vendor in ("auto", "nvidia"):
+        t = _nvidia_temp()
+        if t is not None:
+            return t
+    if vendor in ("auto", "amd") and sensor != "edge":
+        return _amd_temp("edge", pci)
+    return None
 
 
 # ---------- rendering ----------
@@ -267,9 +338,14 @@ def main():
     cfg = load_config()
     renderer = Renderer(cfg)
 
+    def read_gpu():
+        return gpu_temp(cfg["gpu_vendor"], cfg["gpu_sensor"], cfg["gpu_pci"])
+
     if "--preview" in sys.argv:
         out = os.path.join(APP_DIR, "preview.png")
-        renderer.frame(cpu_temp(), gpu_temp()).save(out)
+        cpu, gpu = cpu_temp(), read_gpu()
+        renderer.frame(cpu, gpu).save(out)
+        print(f"CPU {cpu}  GPU {gpu}  ({cfg['gpu_sensor']})")
         print("Wrote", out)
         return
 
@@ -282,7 +358,7 @@ def main():
             if uid is None:
                 uid, channel, name = cc.find_lcd(cfg["device_match"], cfg["channel"])
                 log(f"Using {name} channel '{channel}'")
-            cpu, gpu = cpu_temp(), gpu_temp()
+            cpu, gpu = cpu_temp(), read_gpu()
             key = (None if cpu is None else round(cpu), None if gpu is None else round(gpu))
             if key != last:  # only touch USB when a number actually changes
                 buf = io.BytesIO()
