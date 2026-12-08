@@ -1,0 +1,9 @@
+config.ini
+token
+*.token
+.env
+background.png
+preview.png
+venv/
+__pycache__/
+*.pyc
